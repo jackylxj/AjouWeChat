@@ -444,6 +444,9 @@ function logout() {
   currentUser.value = null
   activeConv.value = null
   activeMessages.value = []
+  if (window.electronAPI?.setBadge) {
+    window.electronAPI.setBadge({ count: 0, dataUrl: '' })
+  }
 }
 
 onMounted(async () => {
@@ -466,6 +469,38 @@ onMounted(async () => {
   }
 })
 
+function makeBadgeDataUrl(count) {
+  if (count <= 0) return ''
+  const canvas = document.createElement('canvas')
+  canvas.width = 32
+  canvas.height = 32
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = '#fa5151'
+  ctx.beginPath()
+  ctx.arc(16, 16, 15, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#ffffff'
+  ctx.font = count > 9 ? 'bold 16px sans-serif' : 'bold 20px sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(count > 99 ? '99+' : String(count), 16, 17)
+  return canvas.toDataURL('image/png')
+}
+
+function updateTaskbarBadge() {
+  const unreadMsgs = conversations.value.reduce((acc, c) => acc + (c.unread_count || 0), 0)
+  const total = unreadMsgs + friendRequests.value.length
+  if (window.electronAPI?.setBadge) {
+    window.electronAPI.setBadge({ count: total, dataUrl: makeBadgeDataUrl(total) })
+  }
+}
+
+function triggerDesktopNotify(title, body) {
+  if (window.electronAPI?.notifyMessage) {
+    window.electronAPI.notifyMessage({ title, body })
+  }
+}
+
 async function refreshAll() {
   const [cRes, fRes, rRes, gRes] = await Promise.all([
     chatClient.getConversations(),
@@ -477,6 +512,7 @@ async function refreshAll() {
   friends.value = fRes.friends || []
   friendRequests.value = rRes.requests || []
   groups.value = gRes.groups || []
+  updateTaskbarBadge()
 }
 
 async function openContactsTab() {
@@ -630,6 +666,7 @@ const offAck = chatClient.on('ack', async ({ payload }) => {
 })
 const offChat = chatClient.on('chat', async ({ payload }) => {
   const msg = payload?.message
+  let isViewingNow = false
   if (msg && activeConv.value && msg.target_type === activeConv.value.target_type) {
     const match =
       msg.target_type === 'group'
@@ -637,13 +674,35 @@ const offChat = chatClient.on('chat', async ({ payload }) => {
         : msg.sender_id === activeConv.value.target_id
     if (match) {
       activeMessages.value.push(msg)
-      await chatClient.markRead(activeConv.value.target_type, activeConv.value.target_id)
       scrollToBottom()
+      if (document.hasFocus() && activeTab.value === 'chat') {
+        isViewingNow = true
+        await chatClient.markRead(activeConv.value.target_type, activeConv.value.target_id)
+      }
     }
+  }
+  if (msg && (!document.hasFocus() || !isViewingNow)) {
+    const preview = msg.msg_type === 'image' ? '[图片]' : msg.msg_type === 'file' ? '[文件]' : msg.content
+    triggerDesktopNotify(msg.sender_nickname || 'AjouWeChat 新消息', preview)
   }
   await refreshAll()
 })
-const offFriend = chatClient.on('friend_notify', () => refreshAll())
+const offFriend = chatClient.on('friend_notify', async ({ payload }) => {
+  if (payload?.event === 'new_request') {
+    triggerDesktopNotify('新的好友申请', `${payload.user?.nickname || '有人'} 请求添加你为好友`)
+  } else if (payload?.event === 'accepted') {
+    triggerDesktopNotify('好友申请已通过', `${payload.user?.nickname || '对方'} 已同意你的好友申请`)
+  }
+  await refreshAll()
+})
+
+const onWindowFocus = async () => {
+  if (currentUser.value && activeConv.value && activeTab.value === 'chat') {
+    await chatClient.markRead(activeConv.value.target_type, activeConv.value.target_id)
+    await refreshAll()
+  }
+}
+window.addEventListener('focus', onWindowFocus)
 const offLan = window.electronAPI
   ? window.electronAPI.onLanPeerFound((peer) => {
       if (!lanPeers.value.some((p) => p.user_id === peer.user_id)) {
@@ -658,5 +717,6 @@ onBeforeUnmount(() => {
   offChat()
   offFriend()
   offLan()
+  window.removeEventListener('focus', onWindowFocus)
 })
 </script>

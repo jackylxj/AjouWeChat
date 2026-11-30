@@ -1,6 +1,8 @@
-const { app, BrowserWindow, ipcMain, session } = require('electron')
+const { app, BrowserWindow, ipcMain, session, Notification, nativeImage } = require('electron')
 const path = require('path')
 const dgram = require('dgram')
+
+app.setAppUserModelId('edu.ajou.wechat')
 
 const UDP_PORT = 37020
 let udpSocket = null
@@ -32,6 +34,9 @@ function createWindow(extraQuery = '') {
   }
 
   windows.add(win)
+  win.on('focus', () => {
+    win.flashFrame(false)
+  })
   win.on('closed', () => windows.delete(win))
   return win
 }
@@ -119,6 +124,44 @@ app.whenReady().then(() => {
 
   ipcMain.handle('window:new', () => {
     createWindow('new=1')
+    return { ok: true }
+  })
+
+  ipcMain.handle('notify:message', (evt, { title, body }) => {
+    const win = BrowserWindow.fromWebContents(evt.sender)
+    if (win && !win.isDestroyed() && !win.isFocused()) {
+      win.flashFrame(true)
+    }
+    if (Notification.isSupported()) {
+      const n = new Notification({
+        title: title || 'AjouWeChat 新消息',
+        body: body || '',
+        silent: false
+      })
+      n.on('click', () => {
+        if (win && !win.isDestroyed()) {
+          if (win.isMinimized()) win.restore()
+          win.show()
+          win.focus()
+          win.flashFrame(false)
+        }
+      })
+      n.show()
+    }
+    return { ok: true }
+  })
+
+  ipcMain.handle('notify:badge', (evt, { count, dataUrl }) => {
+    const win = BrowserWindow.fromWebContents(evt.sender)
+    if (!win || win.isDestroyed()) return { ok: false }
+    if (count > 0 && dataUrl) {
+      const img = nativeImage.createFromDataURL(dataUrl)
+      win.setOverlayIcon(img, `${count} 条未读消息`)
+      win.setTitle(`(${count > 99 ? '99+' : count}) AjouWeChat`)
+    } else {
+      win.setOverlayIcon(null, '')
+      win.setTitle('AjouWeChat')
+    }
     return { ok: true }
   })
 
