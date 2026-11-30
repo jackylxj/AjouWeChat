@@ -68,6 +68,18 @@ def mark_read_view(request):
     return JsonResponse({"ok": True})
 
 
+def _preview_message(msg):
+    if not msg:
+        return ""
+    if msg.recalled:
+        return "[已撤回一条消息]"
+    if msg.msg_type == "image":
+        return "[图片]"
+    if msg.msg_type == "file":
+        return "[文件]"
+    return msg.content
+
+
 @jwt_required
 def list_conversations_view(request):
     me = request.account
@@ -89,7 +101,7 @@ def list_conversations_view(request):
             "target_id": fid,
             "name": f.remark or f.friend.nickname,
             "avatar": f.friend.avatar or "",
-            "last_message": ("[已撤回一条消息]" if last_msg.recalled else last_msg.content) if last_msg else "",
+            "last_message": _preview_message(last_msg),
             "last_time": last_msg.created_at.strftime("%Y-%m-%d %H:%M:%S") if last_msg else "",
             "unread_count": unread,
         })
@@ -102,12 +114,19 @@ def list_conversations_view(request):
         unread = Message.objects.filter(
             target_type="group", target_id=gid, id__gt=last_read
         ).exclude(sender_id=me.id).count()
+        member_names = list(
+            GroupMember.objects.select_related("user")
+            .filter(group_id=gid)
+            .order_by("joined_at")
+            .values_list("user__nickname", flat=True)[:9]
+        )
         conversations.append({
             "target_type": "group",
             "target_id": gid,
             "name": gm.group.name,
             "avatar": "",
-            "last_message": ("[已撤回一条消息]" if last_msg.recalled else last_msg.content) if last_msg else "",
+            "member_avatars": member_names,
+            "last_message": _preview_message(last_msg),
             "last_time": last_msg.created_at.strftime("%Y-%m-%d %H:%M:%S") if last_msg else "",
             "unread_count": unread,
         })

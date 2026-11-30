@@ -406,3 +406,86 @@ body, html, #app {
 }
 .context-item:hover { background: #f2f2f2; }
 .context-item.danger { color: #fa5151; }
+
+/* 仿微信组合群头像 (2x2 / 3x3) */
+.group-avatar-grid {
+  width: 38px;
+  height: 38px;
+  border-radius: 6px;
+  background: #dddfe2;
+  padding: 2px;
+  display: grid;
+  gap: 2px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.group-avatar-grid.grid-1 { grid-template-columns: 1fr; }
+.group-avatar-grid.grid-2 { grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(2, 1fr); }
+.group-avatar-grid.grid-3 { grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); }
+.group-avatar-tile {
+  border-radius: 2px;
+  color: #fff;
+  font-weight: 600;
+  font-size: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.group-avatar-grid.grid-1 .group-avatar-tile { font-size: 15px; border-radius: 4px; }
+.group-avatar-grid.grid-2 .group-avatar-tile { font-size: 10px; }
+
+/* 正在通话中左侧标识 */
+.conv-name-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.calling-tag {
+  background: #07c160;
+  color: #fff;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+.calling-preview { color: #07c160 !important; font-weight: 500; }
+
+/* 表情包浮层 */
+.emoji-popover {
+  position: absolute;
+  bottom: 100%;
+  left: 14px;
+  margin-bottom: 6px;
+  width: 300px;
+  background: #fff;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  padding: 8px;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+  z-index: 60;
+}
+.emoji-btn {
+  border: none;
+  background: transparent;
+  font-size: 18px;
+  padding: 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.emoji-btn:hover { background: #f2f2f2; }
+
+/* 文件消息卡片与通话记录气泡 */
+.file-bubble { padding: 10px 12px; background: #fff !important; border: 1px solid #e8e8e8; }
+.file-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: #222;
+  min-width: 170px;
+}
+.file-icon { font-size: 24px; }
+.file-meta { min-width: 0; }
+.file-name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+.file-size { font-size: 11px; color: #888; margin-top: 2px; }
+.call-bubble { font-size: 13px; color: #333; }

@@ -15,12 +15,19 @@ def groups_root_view(request):
         groups = []
         for m in memberships:
             g = m.group
+            member_names = list(
+                GroupMember.objects.select_related("user")
+                .filter(group=g)
+                .order_by("joined_at")
+                .values_list("user__nickname", flat=True)[:9]
+            )
             groups.append({
                 "id": g.id,
                 "name": g.name,
                 "owner_id": g.owner_id,
                 "max_members": g.max_members,
                 "member_count": g.members.count(),
+                "member_avatars": member_names,
             })
         return JsonResponse({"groups": groups})
 

@@ -1,5 +1,5 @@
 <template>
-  <div v-if="callState.active" class="modal-mask">
+  <div v-if="callState.active && !callState.minimized" class="modal-mask">
     <div class="call-modal">
       <div class="call-header">
         <span>
@@ -30,6 +30,7 @@
         <button class="btn-danger" @click="rejectCall">拒绝</button>
       </div>
       <div v-else class="call-actions">
+        <button class="btn-ghost" @click="toggleMinimize">最小化</button>
         <button class="btn-ghost" @click="toggleMute">{{ muted ? '取消静音' : '静音' }}</button>
         <button class="btn-danger" @click="hangup">挂断</button>
       </div>
@@ -44,29 +45,65 @@ import { chatClient } from '../api/chatClient'
 const props = defineProps({
   currentUser: Object
 })
+const emit = defineEmits(['call-state-change', 'call-ended'])
 
 const localVideoRef = ref(null)
 const muted = ref(false)
 const remoteStreams = ref([])
 let localStream = null
+let durationTimer = null
 const pcs = new Map()
 
 const callState = reactive({
   active: false,
+  minimized: false,
   status: 'idle', // idle | calling | ringing | connected
   roomId: '',
   callMode: '1v1', // 1v1 | mesh
   mediaType: 'audio', // audio | video
+  targetType: 'private', // private | group
+  targetId: null,
   peerId: null,
-  peerName: ''
+  peerName: '',
+  isInitiator: false,
+  connectedAt: 0,
+  elapsedSec: 0
 })
+
+function formatDuration(sec) {
+  const m = String(Math.floor(sec / 60)).padStart(2, '0')
+  const s = String(sec % 60).padStart(2, '0')
+  return `${m}:${s}`
+}
 
 const statusLabel = computed(() => {
   if (callState.status === 'calling') return `正在呼叫 ${callState.peerName || ''}...`
   if (callState.status === 'ringing') return `${callState.peerName || '对方'} 来电...`
-  if (callState.status === 'connected') return '通话中 (UDP/RTP)'
+  if (callState.status === 'connected') return `通话中 ${formatDuration(callState.elapsedSec)}`
   return ''
 })
+
+function notifyState() {
+  emit('call-state-change', {
+    active: callState.active,
+    minimized: callState.minimized,
+    status: callState.status,
+    targetType: callState.targetType,
+    targetId: callState.targetId,
+    mediaType: callState.mediaType,
+    durationText: callState.status === 'connected' ? formatDuration(callState.elapsedSec) : ''
+  })
+}
+
+function startDurationClock() {
+  if (durationTimer) return
+  callState.connectedAt = Date.now()
+  callState.elapsedSec = 0
+  durationTimer = setInterval(() => {
+    callState.elapsedSec = Math.floor((Date.now() - callState.connectedAt) / 1000)
+    notifyState()
+  }, 1000)
+}
 
 function bindRemoteVideo(el, stream) {
   if (el && stream && el.srcObject !== stream) {
@@ -82,7 +119,6 @@ async function ensureLocalMedia(mediaType) {
       video: mediaType === 'video'
     })
   } catch {
-    // Fallback if camera/mic not present during classroom demo
     localStream = new MediaStream()
   }
   if (localVideoRef.value) {
@@ -127,14 +163,19 @@ function createPeerConnection(remoteUserId) {
 
 async function startOutgoingCall({ targetType, targetId, targetName, mediaType }) {
   callState.active = true
+  callState.minimized = false
   callState.mediaType = mediaType
+  callState.targetType = targetType
+  callState.targetId = targetId
   callState.peerName = targetName
+  callState.isInitiator = true
   await ensureLocalMedia(mediaType)
 
   if (targetType === 'group') {
     callState.callMode = 'mesh'
     callState.roomId = `group_${targetId}`
     callState.status = 'connected'
+    startDurationClock()
     chatClient.sendRtcSignal({
       room_id: callState.roomId,
       call_mode: 'mesh',
@@ -154,17 +195,43 @@ async function startOutgoingCall({ targetType, targetId, targetName, mediaType }
       target_user_id: targetId
     })
   }
+  notifyState()
 }
 
 async function acceptCall() {
   await ensureLocalMedia(callState.mediaType)
   callState.status = 'connected'
+  startDurationClock()
   chatClient.sendRtcSignal({
     room_id: callState.roomId,
     call_mode: callState.callMode,
     media_type: callState.mediaType,
     action: 'accept',
     target_user_id: callState.peerId
+  })
+  notifyState()
+}
+
+function emitCallRecord(reason) {
+  if (!callState.targetId) return
+  const icon = callState.mediaType === 'video' ? '📹' : '📞'
+  const label = callState.callMode === 'mesh'
+    ? (callState.mediaType === 'video' ? '群视频通话' : '群语音通话')
+    : (callState.mediaType === 'video' ? '视频通话' : '语音通话')
+  let detail = ''
+  if (reason === 'rejected') {
+    detail = '已拒绝'
+  } else if (reason === 'cancelled') {
+    detail = '已取消'
+  } else if (callState.connectedAt > 0) {
+    detail = `通话时长 ${formatDuration(callState.elapsedSec)}`
+  } else {
+    detail = '已结束'
+  }
+  emit('call-ended', {
+    targetType: callState.targetType,
+    targetId: callState.targetId,
+    summary: `${icon} ${label} · ${detail}`
   })
 }
 
@@ -175,16 +242,19 @@ function rejectCall() {
     action: 'reject',
     target_user_id: callState.peerId
   })
+  emitCallRecord('rejected')
   cleanup()
 }
 
 function hangup() {
+  const wasCalling = callState.status === 'calling'
   chatClient.sendRtcSignal({
     room_id: callState.roomId,
     call_mode: callState.callMode,
     action: 'hangup',
     target_user_id: callState.callMode === '1v1' ? callState.peerId : undefined
   })
+  emitCallRecord(wasCalling ? 'cancelled' : 'ended')
   cleanup()
 }
 
@@ -195,7 +265,21 @@ function toggleMute() {
   }
 }
 
+function toggleMinimize() {
+  callState.minimized = !callState.minimized
+  notifyState()
+}
+
+function restoreModal() {
+  if (callState.active) {
+    callState.minimized = false
+    notifyState()
+  }
+}
+
 function cleanup() {
+  clearInterval(durationTimer)
+  durationTimer = null
   for (const pc of pcs.values()) pc.close()
   pcs.clear()
   if (localStream) {
@@ -204,24 +288,37 @@ function cleanup() {
   }
   remoteStreams.value = []
   callState.active = false
+  callState.minimized = false
   callState.status = 'idle'
   callState.roomId = ''
+  callState.targetId = null
   callState.peerId = null
+  callState.isInitiator = false
+  callState.connectedAt = 0
+  callState.elapsedSec = 0
   muted.value = false
+  notifyState()
 }
 
 const offRtc = chatClient.on('rtc_signal', async ({ payload }) => {
   const { action, from_user_id, from_nickname, room_id, call_mode, media_type, data, peers } = payload
   if (action === 'invite') {
     callState.active = true
+    callState.minimized = false
     callState.status = 'ringing'
     callState.roomId = room_id
     callState.callMode = call_mode || '1v1'
     callState.mediaType = media_type || 'audio'
+    callState.targetType = 'private'
+    callState.targetId = from_user_id
     callState.peerId = from_user_id
     callState.peerName = from_nickname || `用户 ${from_user_id}`
+    callState.isInitiator = false
+    notifyState()
   } else if (action === 'accept' && callState.active) {
     callState.status = 'connected'
+    startDurationClock()
+    notifyState()
     const pc = createPeerConnection(from_user_id)
     const offer = await pc.createOffer()
     await pc.setLocalDescription(offer)
@@ -283,5 +380,5 @@ onBeforeUnmount(() => {
   cleanup()
 })
 
-defineExpose({ startOutgoingCall })
+defineExpose({ startOutgoingCall, restoreModal })
 </script>

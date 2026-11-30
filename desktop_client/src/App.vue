@@ -78,17 +78,29 @@
           :class="{ active: isSelected(c.target_type, c.target_id) }"
           @click="selectConversation(c.target_type, c.target_id, c.name)"
         >
+          <GroupAvatar
+            v-if="c.target_type === 'group'"
+            :members="c.member_avatars"
+            :fallback="c.name"
+          />
           <div
-            class="avatar-box"
-            :class="{ group: c.target_type === 'group', 'clickable-avatar': c.target_type === 'private' }"
-            :title="c.target_type === 'private' ? '点击查看好友资料' : ''"
-            @click="c.target_type === 'private' ? (openProfile(c.target_id), $event.stopPropagation()) : null"
+            v-else
+            class="avatar-box clickable-avatar"
+            title="点击查看好友资料"
+            @click.stop="openProfile(c.target_id)"
           >
             {{ c.name.slice(0, 1).toUpperCase() }}
           </div>
           <div class="conv-meta">
-            <div class="conv-name">{{ c.name }}</div>
-            <div class="conv-preview">{{ c.last_message || (c.target_type === 'group' ? '[群聊]' : '[好友]') }}</div>
+            <div class="conv-name-row">
+              <span class="conv-name">{{ c.name }}</span>
+              <span v-if="isInCallWith(c.target_type, c.target_id)" class="calling-tag">通话中</span>
+            </div>
+            <div v-if="isInCallWith(c.target_type, c.target_id)" class="conv-preview calling-preview">
+              {{ liveCall.mediaType === 'video' ? '📹 正在视频通话中' : '📞 正在语音通话中' }}
+              {{ liveCall.durationText }}
+            </div>
+            <div v-else class="conv-preview">{{ c.last_message || (c.target_type === 'group' ? '[群聊]' : '[好友]') }}</div>
           </div>
           <span v-if="c.unread_count > 0" class="badge">{{ c.unread_count }}</span>
         </div>
@@ -117,7 +129,7 @@
           class="conv-item"
           @click="selectConversation('group', g.id, g.name); activeTab = 'chat'"
         >
-          <div class="avatar-box group">{{ g.name.slice(0, 1).toUpperCase() }}</div>
+          <GroupAvatar :members="g.member_avatars" :fallback="g.name" />
           <div class="conv-meta">
             <div class="conv-name">{{ g.name }}</div>
             <div class="conv-preview">{{ g.member_count }} / {{ g.max_members }} 人</div>
@@ -164,6 +176,13 @@
             </span>
           </h3>
           <div class="chat-header-actions">
+            <button
+              v-if="liveCall.active && liveCall.minimized"
+              class="btn-green"
+              @click="callModalRef?.restoreModal()"
+            >
+              返回通话 {{ liveCall.durationText }}
+            </button>
             <button class="btn-ghost" @click="startCall('audio')">
               {{ activeConv.target_type === 'group' ? '群语音 (Mesh)' : '语音通话' }}
             </button>
@@ -196,15 +215,20 @@
                 <div v-if="activeConv.target_type === 'group' && m.sender_id !== currentUser.id" class="msg-sender">
                   {{ m.sender_nickname }}
                 </div>
-                <div class="msg-bubble">
+                <div class="msg-bubble" :class="{ 'call-bubble': m.msg_type === 'call', 'file-bubble': m.msg_type === 'file' }">
                   <img v-if="m.msg_type === 'image'" :src="chatClient.resolveUrl(m.content)" class="msg-img" />
                   <a
                     v-else-if="m.msg_type === 'file'"
-                    :href="chatClient.resolveUrl(m.content)"
+                    :href="chatClient.resolveUrl(parseFileMsg(m.content).url)"
+                    :download="parseFileMsg(m.content).name"
                     target="_blank"
-                    style="color:#576b95"
+                    class="file-card"
                   >
-                    下载文件
+                    <span class="file-icon">📄</span>
+                    <div class="file-meta">
+                      <div class="file-name">{{ parseFileMsg(m.content).name }}</div>
+                      <div class="file-size">{{ parseFileMsg(m.content).size || '点击下载文件' }}</div>
+                    </div>
                   </a>
                   <span v-else>{{ m.content }}</span>
                 </div>
@@ -213,11 +237,26 @@
           </template>
         </div>
 
-        <div class="chat-composer">
+        <div class="chat-composer" style="position:relative">
+          <div v-if="showEmojiPicker" class="emoji-popover" @click.stop>
+            <button
+              v-for="e in EMOJIS"
+              :key="e"
+              class="emoji-btn"
+              @click="insertEmoji(e)"
+            >
+              {{ e }}
+            </button>
+          </div>
           <div class="composer-tools">
+            <button class="btn-ghost" @click.stop="showEmojiPicker = !showEmojiPicker">😊 表情</button>
             <label class="btn-ghost" style="cursor:pointer">
-              发送图片
+              🖼️ 图片
               <input type="file" accept="image/*" style="display:none" @change="sendImage" />
+            </label>
+            <label class="btn-ghost" style="cursor:pointer">
+              📎 文件
+              <input type="file" style="display:none" @change="sendFile" />
             </label>
             <span style="font-size:11px;color:#999">Enter 发送，Shift+Enter 换行</span>
           </div>
@@ -358,7 +397,12 @@
       <div v-if="msgMenu.canRecall" class="context-item danger" @click="recallMenuMsg">撤回</div>
     </div>
 
-    <CallModal ref="callModalRef" :current-user="currentUser" />
+    <CallModal
+      ref="callModalRef"
+      :current-user="currentUser"
+      @call-state-change="onCallStateChange"
+      @call-ended="onCallEnded"
+    />
   </div>
 </template>
 
@@ -366,7 +410,16 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { chatClient } from './api/chatClient'
 import CallModal from './components/CallModal.vue'
+import GroupAvatar from './components/GroupAvatar.vue'
 import MomentsView from './components/MomentsView.vue'
+
+const EMOJIS = [
+  '😀', '😂', '🤣', '😊', '😍', '🥰', '😎', '🤔',
+  '😅', '😭', '😡', '😱', '🥳', '😴', '🤗', '🤐',
+  '👍', '👎', '👌', '🙏', '👏', '🤝', '💪', '✌️',
+  '❤️', '💔', '🔥', '✨', '🎉', '💯', '🚀', '🎁',
+  '☕', '🍺', '🍔', '🎂', '🌹', '☀️', '🌙', '⭐'
+]
 
 const SESSION_KEY = 'wechat_lite_session_v1'
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000
@@ -405,7 +458,17 @@ const callModalRef = ref(null)
 const profileUser = ref(null)
 const remarkDraft = ref('')
 const momentsFilterUser = ref(null)
+const showEmojiPicker = ref(false)
 const msgMenu = reactive({ visible: false, x: 0, y: 0, msg: null, canRecall: false })
+const liveCall = reactive({
+  active: false,
+  minimized: false,
+  status: 'idle',
+  targetType: '',
+  targetId: null,
+  mediaType: 'audio',
+  durationText: ''
+})
 
 const filteredConversations = computed(() => {
   const kw = filterText.value.trim().toLowerCase()
@@ -563,6 +626,50 @@ async function sendImage(evt) {
   if (!file || !activeConv.value) return
   const up = await chatClient.uploadFile(file)
   chatClient.sendChat(activeConv.value.target_type, activeConv.value.target_id, up.url, 'image')
+  evt.target.value = ''
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return ''
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+async function sendFile(evt) {
+  const file = evt.target.files?.[0]
+  if (!file || !activeConv.value) return
+  const up = await chatClient.uploadFile(file)
+  const payload = JSON.stringify({ url: up.url, name: up.filename || file.name, size: formatBytes(file.size) })
+  chatClient.sendChat(activeConv.value.target_type, activeConv.value.target_id, payload, 'file')
+  evt.target.value = ''
+}
+
+function parseFileMsg(content) {
+  try {
+    const parsed = JSON.parse(content)
+    if (parsed && parsed.url) return parsed
+  } catch {}
+  return { url: content, name: '下载文件', size: '' }
+}
+
+function insertEmoji(emoji) {
+  draftMsg.value += emoji
+  showEmojiPicker.value = false
+}
+
+function isInCallWith(targetType, targetId) {
+  return liveCall.active && liveCall.targetType === targetType && liveCall.targetId === targetId
+}
+
+function onCallStateChange(state) {
+  Object.assign(liveCall, state)
+}
+
+function onCallEnded({ targetType, targetId, summary }) {
+  if (targetType && targetId && summary) {
+    chatClient.sendChat(targetType, targetId, summary, 'call')
+  }
 }
 
 async function doSearchUsers() {
@@ -718,6 +825,7 @@ function openMsgMenu(evt, msg) {
 
 function closeMsgMenu() {
   msgMenu.visible = false
+  showEmojiPicker.value = false
 }
 
 async function copyMenuMsg() {
