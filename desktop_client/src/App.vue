@@ -1,0 +1,662 @@
+<template>
+  <!-- 登录 / 注册界面 -->
+  <div v-if="!currentUser" class="auth-wrap">
+    <div class="auth-card">
+      <h2>AjouWeChate</h2>
+      <div class="auth-sub">网络编程期末项目 · Electron + Vue + Python 并发服务端</div>
+      <input v-model="serverUrl" placeholder="服务端地址 (如 http://127.0.0.1:8000)" />
+      <input v-model="authForm.username" placeholder="账号 (唯一用户名)" />
+      <input v-model="authForm.password" type="password" placeholder="密码" @keyup.enter="submitAuth" />
+      <input v-if="isRegister" v-model="authForm.nickname" placeholder="昵称 (选填)" />
+      <label class="row" style="font-size:13px;color:#555;cursor:pointer;user-select:none">
+        <input v-model="rememberMe" type="checkbox" style="flex:0;width:15px;height:15px" />
+        <span>记住我（30天内免登录）</span>
+      </label>
+      <div v-if="authError" class="auth-err">{{ authError }}</div>
+      <button class="btn-green" @click="submitAuth">{{ isRegister ? '注册并登录' : '登录' }}</button>
+      <button class="btn-link" @click="isRegister = !isRegister">
+        {{ isRegister ? '已有账号？去登录' : '没有账号？注册新账号' }}
+      </button>
+    </div>
+  </div>
+
+  <!-- 仿微信 PC 三栏主界面 -->
+  <div v-else class="wechat-shell">
+    <!-- 左侧深色导航栏 -->
+    <aside class="nav-rail">
+      <div
+        class="nav-avatar clickable-avatar"
+        :title="`${currentUser.nickname} (@${currentUser.username}, ID:${currentUser.id})`"
+        @click="openProfile(currentUser.id)"
+      >
+        {{ currentUser.nickname.slice(0, 1).toUpperCase() }}
+      </div>
+      <button class="nav-btn" :class="{ active: activeTab === 'chat' }" title="聊天" @click="activeTab = 'chat'">
+        聊天
+      </button>
+      <button class="nav-btn" :class="{ active: activeTab === 'contacts' }" title="通讯录" @click="openContactsTab">
+        通讯
+        <span v-if="friendRequests.length" class="badge" style="position:absolute;top:-2px;right:-4px">
+          {{ friendRequests.length }}
+        </span>
+      </button>
+      <button
+        class="nav-btn"
+        :class="{ active: activeTab === 'moments' }"
+        title="朋友圈"
+        @click="momentsFilterUser = null; activeTab = 'moments'"
+      >
+        圈子
+      </button>
+
+      <div class="nav-bottom">
+        <div
+          class="status-dot"
+          :class="{ online: wsStatus === 'connected' }"
+          :title="wsStatus === 'connected' ? 'WebSocket 已连接 (心跳保活)' : '连接断开，重连中'"
+        ></div>
+        <button v-if="hasElectron" class="nav-btn" title="多开窗口演示双人聊天" @click="openNewWindow">多开</button>
+        <button class="nav-btn" title="退出登录" @click="logout">退出</button>
+      </div>
+    </aside>
+
+    <!-- 中间会话/通讯录列表 -->
+    <section v-if="activeTab !== 'moments'" class="mid-pane">
+      <div class="mid-top">
+        <input v-model="filterText" placeholder="搜索会话 / 好友" />
+        <button class="btn-ghost" title="加好友" @click="showAddFriend = true">+友</button>
+        <button class="btn-ghost" title="建群聊" @click="showCreateGroup = true">+群</button>
+      </div>
+
+      <!-- 聊天会话列表 -->
+      <div v-if="activeTab === 'chat'" class="mid-list">
+        <div v-if="!filteredConversations.length" class="empty-tip">暂无会话，点上方 +友 添加好友</div>
+        <div
+          v-for="c in filteredConversations"
+          :key="`${c.target_type}_${c.target_id}`"
+          class="conv-item"
+          :class="{ active: isSelected(c.target_type, c.target_id) }"
+          @click="selectConversation(c.target_type, c.target_id, c.name)"
+        >
+          <div
+            class="avatar-box"
+            :class="{ group: c.target_type === 'group', 'clickable-avatar': c.target_type === 'private' }"
+            :title="c.target_type === 'private' ? '点击查看好友资料' : ''"
+            @click="c.target_type === 'private' ? (openProfile(c.target_id), $event.stopPropagation()) : null"
+          >
+            {{ c.name.slice(0, 1).toUpperCase() }}
+          </div>
+          <div class="conv-meta">
+            <div class="conv-name">{{ c.name }}</div>
+            <div class="conv-preview">{{ c.last_message || (c.target_type === 'group' ? '[群聊]' : '[好友]') }}</div>
+          </div>
+          <span v-if="c.unread_count > 0" class="badge">{{ c.unread_count }}</span>
+        </div>
+      </div>
+
+      <!-- 通讯录列表 -->
+      <div v-else class="mid-list">
+        <div v-if="friendRequests.length">
+          <div class="list-section">新的朋友 ({{ friendRequests.length }})</div>
+          <div v-for="r in friendRequests" :key="r.id" class="conv-item" style="justify-content:space-between">
+            <div>
+              <div class="conv-name">{{ r.from_user.nickname }} (@{{ r.from_user.username }})</div>
+              <div class="conv-preview">{{ r.message || '请求加为好友' }}</div>
+            </div>
+            <div class="row">
+              <button class="btn-green" style="padding:4px 8px;font-size:12px" @click="acceptReq(r.id)">同意</button>
+              <button class="btn-ghost" style="padding:4px 8px;font-size:12px" @click="rejectReq(r.id)">拒绝</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="list-section">群聊 ({{ groups.length }})</div>
+        <div
+          v-for="g in groups"
+          :key="`g_${g.id}`"
+          class="conv-item"
+          @click="selectConversation('group', g.id, g.name); activeTab = 'chat'"
+        >
+          <div class="avatar-box group">{{ g.name.slice(0, 1).toUpperCase() }}</div>
+          <div class="conv-meta">
+            <div class="conv-name">{{ g.name }}</div>
+            <div class="conv-preview">{{ g.member_count }} / {{ g.max_members }} 人</div>
+          </div>
+        </div>
+
+        <div class="list-section">好友 ({{ friends.length }})</div>
+        <div
+          v-for="f in friends"
+          :key="`f_${f.id}`"
+          class="conv-item"
+          @click="selectConversation('private', f.id, f.display_name || f.nickname); activeTab = 'chat'"
+        >
+          <div class="avatar-box clickable-avatar" title="点击查看好友资料" @click.stop="openProfile(f.id)">
+            {{ (f.display_name || f.nickname).slice(0, 1).toUpperCase() }}
+          </div>
+          <div class="conv-meta">
+            <div class="conv-name">{{ f.display_name || f.nickname }}</div>
+            <div class="conv-preview">
+              {{ f.remark ? `昵称:${f.nickname} · ` : '' }}@{{ f.username }} · {{ f.online ? '在线' : '离线' }}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 右侧主内容区 -->
+    <main class="right-pane">
+      <MomentsView
+        v-if="activeTab === 'moments'"
+        ref="momentsRef"
+        :filter-user="momentsFilterUser"
+        :current-user="currentUser"
+        @clear-filter="momentsFilterUser = null"
+        @open-profile="openProfile"
+      />
+
+      <template v-else-if="activeConv">
+        <div class="chat-header">
+          <h3>
+            {{ activeConv.name }}
+            <span style="font-size:12px;color:#888;font-weight:400">
+              ({{ activeConv.target_type === 'group' ? '群聊' : '私聊' }})
+            </span>
+          </h3>
+          <div class="chat-header-actions">
+            <button class="btn-ghost" @click="startCall('audio')">
+              {{ activeConv.target_type === 'group' ? '群语音 (Mesh)' : '语音通话' }}
+            </button>
+            <button class="btn-ghost" @click="startCall('video')">
+              {{ activeConv.target_type === 'group' ? '群视频 (Mesh)' : '视频通话' }}
+            </button>
+          </div>
+        </div>
+
+        <div ref="msgListRef" class="chat-messages">
+          <div
+            v-for="m in activeMessages"
+            :key="m.id"
+            class="msg-row"
+            :class="{ mine: m.sender_id === currentUser.id }"
+          >
+            <div
+              class="avatar-box clickable-avatar"
+              style="width:34px;height:34px;font-size:13px"
+              title="点击查看资料"
+              @click="openProfile(m.sender_id)"
+            >
+              {{ (m.sender_nickname || '?').slice(0, 1).toUpperCase() }}
+            </div>
+            <div>
+              <div v-if="activeConv.target_type === 'group' && m.sender_id !== currentUser.id" class="msg-sender">
+                {{ m.sender_nickname }}
+              </div>
+              <div class="msg-bubble">
+                <img v-if="m.msg_type === 'image'" :src="chatClient.resolveUrl(m.content)" class="msg-img" />
+                <a
+                  v-else-if="m.msg_type === 'file'"
+                  :href="chatClient.resolveUrl(m.content)"
+                  target="_blank"
+                  style="color:#576b95"
+                >
+                  下载文件
+                </a>
+                <span v-else>{{ m.content }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="chat-composer">
+          <div class="composer-tools">
+            <label class="btn-ghost" style="cursor:pointer">
+              发送图片
+              <input type="file" accept="image/*" style="display:none" @change="sendImage" />
+            </label>
+            <span style="font-size:11px;color:#999">Enter 发送，Shift+Enter 换行</span>
+          </div>
+          <textarea
+            v-model="draftMsg"
+            rows="3"
+            placeholder="输入消息..."
+            @keydown.enter.exact.prevent="sendText"
+          ></textarea>
+          <div class="composer-send">
+            <button class="btn-green" @click="sendText">发送</button>
+          </div>
+        </div>
+      </template>
+
+      <div v-else class="empty-pane">
+        <h3>WeChatLite 桌面客户端</h3>
+        <div>我的账号：<b>{{ currentUser.username }}</b> · ID：<b>{{ currentUser.id }}</b></div>
+        <div>点击左侧会话开始聊天，或点 +友 搜账号 / UDP 局域网发现好友</div>
+      </div>
+    </main>
+
+    <!-- 添加好友弹窗（搜账号/ID + 扩展 UDP 局域网发现） -->
+    <div v-if="showAddFriend" class="modal-mask" @click.self="showAddFriend = false">
+      <div class="dialog-box">
+        <h4>添加好友</h4>
+        <div class="row">
+          <input v-model="searchKeyword" placeholder="输入对方账号 / ID / 昵称" @keyup.enter="doSearchUsers" />
+          <button class="btn-green" @click="doSearchUsers">搜索</button>
+        </div>
+        <div v-for="u in searchResults" :key="u.id" class="user-result">
+          <div><b>{{ u.nickname }}</b> (@{{ u.username }}, ID:{{ u.id }})</div>
+          <button v-if="!u.is_friend" class="btn-green" @click="requestFriend(u.id)">加好友</button>
+          <span v-else style="font-size:12px;color:#888">已是好友</span>
+        </div>
+
+        <hr style="border:none;border-top:1px solid #eee" />
+        <div class="row" style="justify-content:space-between">
+          <span style="font-size:13px;font-weight:600">扩展：UDP 局域网发现附近同学 (Week 6)</span>
+          <button class="btn-ghost" @click="scanLanPeers">广播扫描</button>
+        </div>
+        <div v-if="!lanPeers.length" style="font-size:12px;color:#999">
+          {{ hasElectron ? '点击“广播扫描”发送 UDP 37020 局域网探测包' : '请在 Electron 桌面端中使用本地 UDP 广播功能' }}
+        </div>
+        <div v-for="p in lanPeers" :key="p.user_id" class="user-result">
+          <div><b>{{ p.nickname }}</b> (@{{ p.username }}) · {{ p.ip }}</div>
+          <button class="btn-green" @click="requestFriend(p.user_id)">加好友</button>
+        </div>
+
+        <div class="row" style="justify-content:flex-end">
+          <button class="btn-ghost" @click="showAddFriend = false">关闭</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 创建群聊弹窗 -->
+    <div v-if="showCreateGroup" class="modal-mask" @click.self="showCreateGroup = false">
+      <div class="dialog-box">
+        <h4>发起群聊</h4>
+        <input v-model="newGroupName" placeholder="输入群名称 (如：网络编程期末小组)" />
+        <div style="font-size:12px;color:#666">选择要邀请的好友：</div>
+        <label v-for="f in friends" :key="f.id" class="row" style="font-size:13px">
+          <input v-model="selectedGroupMemberIds" type="checkbox" :value="f.id" style="flex:0" />
+          <span>{{ f.nickname }} (@{{ f.username }})</span>
+        </label>
+        <div class="row" style="justify-content:flex-end">
+          <button class="btn-ghost" @click="showCreateGroup = false">取消</button>
+          <button class="btn-green" @click="createGroup">创建</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 好友资料名片弹窗（仿微信点击头像查看资料与朋友圈） -->
+    <div v-if="profileUser" class="modal-mask" @click.self="profileUser = null">
+      <div class="profile-card">
+        <div class="profile-top">
+          <div class="profile-avatar">{{ (profileUser.display_name || profileUser.nickname).slice(0, 1).toUpperCase() }}</div>
+          <div class="profile-info">
+            <div class="profile-name">
+              <span>{{ profileUser.display_name || profileUser.nickname }}</span>
+              <span class="online-pill" :class="{ on: profileUser.online }">
+                {{ profileUser.online ? '在线' : '离线' }}
+              </span>
+            </div>
+            <div v-if="profileUser.remark" class="profile-sub">昵称：{{ profileUser.nickname }}</div>
+            <div class="profile-sub">账号：@{{ profileUser.username }} · ID：{{ profileUser.id }}</div>
+            <div class="profile-sub">注册日期：{{ profileUser.created_at }}</div>
+          </div>
+        </div>
+
+        <div v-if="profileUser.is_friend && !profileUser.is_self" class="row">
+          <span style="font-size:13px;color:#555;white-space:nowrap">备注名</span>
+          <input
+            v-model="remarkDraft"
+            placeholder="设置好友备注名 (留空则恢复昵称)"
+            @keyup.enter="saveRemark"
+          />
+          <button class="btn-ghost" @click="saveRemark">保存</button>
+        </div>
+
+        <div
+          v-if="profileUser.is_friend"
+          class="profile-moments-row"
+          @click="openUserMoments(profileUser)"
+        >
+          <div>
+            <div style="font-size:14px;font-weight:500">朋友圈</div>
+            <div style="font-size:12px;color:#888">共 {{ profileUser.moment_count }} 条动态 · 点击查看</div>
+          </div>
+          <div class="profile-thumbs">
+            <img
+              v-for="img in profileUser.recent_images"
+              :key="img"
+              :src="chatClient.resolveUrl(img)"
+              class="profile-thumb"
+            />
+            <span style="color:#999;font-size:16px">›</span>
+          </div>
+        </div>
+
+        <div class="profile-actions">
+          <button class="btn-ghost" @click="profileUser = null">关闭</button>
+          <template v-if="!profileUser.is_self">
+            <button v-if="profileUser.is_friend" class="btn-green" @click="chatWithProfileUser">发消息</button>
+            <button v-else class="btn-green" @click="requestFriend(profileUser.id)">加好友</button>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <CallModal ref="callModalRef" :current-user="currentUser" />
+  </div>
+</template>
+
+<script setup>
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { chatClient } from './api/chatClient'
+import CallModal from './components/CallModal.vue'
+import MomentsView from './components/MomentsView.vue'
+
+const SESSION_KEY = 'wechat_lite_session_v1'
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000
+
+const hasElectron = Boolean(window.electronAPI)
+const serverUrl = ref('http://127.0.0.1:8000')
+const isRegister = ref(false)
+const rememberMe = ref(false)
+const authError = ref('')
+const authForm = reactive({ username: '', password: '', nickname: '' })
+
+const currentUser = ref(null)
+const wsStatus = ref('disconnected')
+const activeTab = ref('chat')
+const filterText = ref('')
+
+const conversations = ref([])
+const friends = ref([])
+const friendRequests = ref([])
+const groups = ref([])
+const activeConv = ref(null)
+const activeMessages = ref([])
+const draftMsg = ref('')
+const msgListRef = ref(null)
+
+const showAddFriend = ref(false)
+const searchKeyword = ref('')
+const searchResults = ref([])
+const lanPeers = ref([])
+
+const showCreateGroup = ref(false)
+const newGroupName = ref('')
+const selectedGroupMemberIds = ref([])
+
+const callModalRef = ref(null)
+const profileUser = ref(null)
+const remarkDraft = ref('')
+const momentsFilterUser = ref(null)
+
+const filteredConversations = computed(() => {
+  const kw = filterText.value.trim().toLowerCase()
+  if (!kw) return conversations.value
+  return conversations.value.filter((c) => c.name.toLowerCase().includes(kw))
+})
+
+function isSelected(type, id) {
+  return activeConv.value && activeConv.value.target_type === type && activeConv.value.target_id === id
+}
+
+async function enterMainApp(user) {
+  currentUser.value = user
+  if (window.electronAPI) {
+    await window.electronAPI.registerUdp({
+      user_id: user.id,
+      username: user.username,
+      nickname: user.nickname
+    })
+  }
+  await refreshAll()
+}
+
+async function submitAuth() {
+  authError.value = ''
+  chatClient.setServerUrl(serverUrl.value)
+  try {
+    const res = isRegister.value
+      ? await chatClient.register(authForm.username, authForm.password, authForm.nickname, rememberMe.value)
+      : await chatClient.login(authForm.username, authForm.password, rememberMe.value)
+    if (rememberMe.value) {
+      localStorage.setItem(
+        SESSION_KEY,
+        JSON.stringify({
+          serverUrl: serverUrl.value,
+          token: res.token,
+          expiresAt: Date.now() + THIRTY_DAYS_MS
+        })
+      )
+    } else {
+      localStorage.removeItem(SESSION_KEY)
+    }
+    await enterMainApp(res.user)
+  } catch (err) {
+    authError.value = err.message
+  }
+}
+
+function logout() {
+  localStorage.removeItem(SESSION_KEY)
+  chatClient.logout()
+  currentUser.value = null
+  activeConv.value = null
+  activeMessages.value = []
+}
+
+onMounted(async () => {
+  const params = new URLSearchParams(window.location.search)
+  const raw = localStorage.getItem(SESSION_KEY)
+  if (!raw) return
+  try {
+    const saved = JSON.parse(raw)
+    if (saved.serverUrl) serverUrl.value = saved.serverUrl
+    if (params.get('new') === '1') return
+    if (!saved.token || !saved.expiresAt || Date.now() > saved.expiresAt) {
+      localStorage.removeItem(SESSION_KEY)
+      return
+    }
+    rememberMe.value = true
+    const res = await chatClient.restoreSession(saved.serverUrl || serverUrl.value, saved.token)
+    await enterMainApp(res.user)
+  } catch {
+    localStorage.removeItem(SESSION_KEY)
+  }
+})
+
+async function refreshAll() {
+  const [cRes, fRes, rRes, gRes] = await Promise.all([
+    chatClient.getConversations(),
+    chatClient.getFriends(),
+    chatClient.getFriendRequests(),
+    chatClient.getGroups()
+  ])
+  conversations.value = cRes.conversations || []
+  friends.value = fRes.friends || []
+  friendRequests.value = rRes.requests || []
+  groups.value = gRes.groups || []
+}
+
+async function openContactsTab() {
+  activeTab.value = 'contacts'
+  await refreshAll()
+}
+
+async function selectConversation(target_type, target_id, name) {
+  activeConv.value = { target_type, target_id, name }
+  const res = await chatClient.getMessages(target_type, target_id)
+  activeMessages.value = res.messages || []
+  await chatClient.markRead(target_type, target_id)
+  await refreshAll()
+  scrollToBottom()
+}
+
+function scrollToBottom() {
+  nextTick(() => {
+    if (msgListRef.value) msgListRef.value.scrollTop = msgListRef.value.scrollHeight
+  })
+}
+
+function sendText() {
+  const text = draftMsg.value.trim()
+  if (!text || !activeConv.value) return
+  chatClient.sendChat(activeConv.value.target_type, activeConv.value.target_id, text, 'text')
+  draftMsg.value = ''
+}
+
+async function sendImage(evt) {
+  const file = evt.target.files?.[0]
+  if (!file || !activeConv.value) return
+  const up = await chatClient.uploadFile(file)
+  chatClient.sendChat(activeConv.value.target_type, activeConv.value.target_id, up.url, 'image')
+}
+
+async function doSearchUsers() {
+  if (!searchKeyword.value.trim()) return
+  const res = await chatClient.searchUsers(searchKeyword.value.trim())
+  searchResults.value = res.users || []
+}
+
+async function requestFriend(userId) {
+  try {
+    await chatClient.sendFriendRequest(userId, `我是 ${currentUser.value.nickname}`)
+    alert('好友申请已发送')
+  } catch (err) {
+    alert(err.message)
+  }
+}
+
+async function acceptReq(id) {
+  await chatClient.acceptFriendRequest(id)
+  await refreshAll()
+}
+
+async function rejectReq(id) {
+  await chatClient.rejectFriendRequest(id)
+  await refreshAll()
+}
+
+async function createGroup() {
+  if (!newGroupName.value.trim()) return
+  const res = await chatClient.createGroup(newGroupName.value.trim(), selectedGroupMemberIds.value)
+  newGroupName.value = ''
+  selectedGroupMemberIds.value = []
+  showCreateGroup.value = false
+  await refreshAll()
+  selectConversation('group', res.group.id, res.group.name)
+  activeTab.value = 'chat'
+}
+
+function startCall(mediaType) {
+  if (!activeConv.value || !callModalRef.value) return
+  callModalRef.value.startOutgoingCall({
+    targetType: activeConv.value.target_type,
+    targetId: activeConv.value.target_id,
+    targetName: activeConv.value.name,
+    mediaType
+  })
+}
+
+async function scanLanPeers() {
+  lanPeers.value = []
+  if (window.electronAPI) {
+    await window.electronAPI.scanLanPeers()
+  }
+}
+
+function openNewWindow() {
+  if (window.electronAPI) window.electronAPI.openNewWindow()
+}
+
+async function openProfile(userId) {
+  try {
+    const res = await chatClient.getUserProfile(userId)
+    profileUser.value = res.user
+    remarkDraft.value = res.user.remark || ''
+  } catch (err) {
+    alert(err.message)
+  }
+}
+
+async function saveRemark() {
+  if (!profileUser.value) return
+  try {
+    const res = await chatClient.updateFriendRemark(profileUser.value.id, remarkDraft.value)
+    profileUser.value.remark = res.remark
+    profileUser.value.display_name = res.remark || profileUser.value.nickname
+    if (
+      activeConv.value &&
+      activeConv.value.target_type === 'private' &&
+      activeConv.value.target_id === profileUser.value.id
+    ) {
+      activeConv.value.name = profileUser.value.display_name
+    }
+    await refreshAll()
+  } catch (err) {
+    alert(err.message)
+  }
+}
+
+function openUserMoments(user) {
+  momentsFilterUser.value = { id: user.id, nickname: user.display_name || user.nickname }
+  profileUser.value = null
+  activeTab.value = 'moments'
+}
+
+function chatWithProfileUser() {
+  if (!profileUser.value) return
+  const u = profileUser.value
+  profileUser.value = null
+  activeTab.value = 'chat'
+  selectConversation('private', u.id, u.display_name || u.nickname)
+}
+
+const offStatus = chatClient.on('ws_status', (s) => (wsStatus.value = s))
+const offAck = chatClient.on('ack', async ({ payload }) => {
+  const msg = payload?.message
+  if (msg && activeConv.value && msg.target_type === activeConv.value.target_type) {
+    const match =
+      msg.target_type === 'group'
+        ? msg.target_id === activeConv.value.target_id
+        : msg.target_id === activeConv.value.target_id || msg.sender_id === activeConv.value.target_id
+    if (match) {
+      activeMessages.value.push(msg)
+      scrollToBottom()
+    }
+  }
+  await refreshAll()
+})
+const offChat = chatClient.on('chat', async ({ payload }) => {
+  const msg = payload?.message
+  if (msg && activeConv.value && msg.target_type === activeConv.value.target_type) {
+    const match =
+      msg.target_type === 'group'
+        ? msg.target_id === activeConv.value.target_id
+        : msg.sender_id === activeConv.value.target_id
+    if (match) {
+      activeMessages.value.push(msg)
+      await chatClient.markRead(activeConv.value.target_type, activeConv.value.target_id)
+      scrollToBottom()
+    }
+  }
+  await refreshAll()
+})
+const offFriend = chatClient.on('friend_notify', () => refreshAll())
+const offLan = window.electronAPI
+  ? window.electronAPI.onLanPeerFound((peer) => {
+      if (!lanPeers.value.some((p) => p.user_id === peer.user_id)) {
+        lanPeers.value.push(peer)
+      }
+    })
+  : () => {}
+
+onBeforeUnmount(() => {
+  offStatus()
+  offAck()
+  offChat()
+  offFriend()
+  offLan()
+})
+</script>

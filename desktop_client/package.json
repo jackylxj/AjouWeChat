@@ -1,0 +1,41 @@
+{
+  "name": "wechat-lite-desktop",
+  "version": "1.0.0",
+  "description": "WeChatLite Network Programming Final Project (Electron + Vue 3)",
+  "main": "electron/main.js",
+  "scripts": {
+    "dev:vite": "vite",
+    "dev:electron": "wait-on http://127.0.0.1:5173 && electron .",
+    "dev": "concurrently -k \"npm.cmd run dev:vite\" \"npm.cmd run dev:electron\"",
+    "build:web": "vite build",
+    "build:exe": "vite build && electron-builder --win --dir",
+    "build:installer": "vite build && electron-builder --win nsis"
+  },
+  "dependencies": {
+    "vue": "^3.4.21"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.0.4",
+    "concurrently": "^8.2.2",
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3",
+    "vite": "^5.2.0",
+    "wait-on": "^7.2.0"
+  },
+  "build": {
+    "appId": "edu.ajou.wechat",
+    "productName": "AjouWeChat",
+    "directories": {
+      "output": "dist_electron"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "dir",
+      "signAndEditExecutable": false
+    }
+  }
+}
