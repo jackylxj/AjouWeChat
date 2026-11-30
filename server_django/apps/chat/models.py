@@ -8,6 +8,7 @@ class Message(models.Model):
     target_id = models.IntegerField()
     msg_type = models.CharField(max_length=16, default="text")  # text | image | file
     content = models.TextField()
+    recalled = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def to_dict(self):
@@ -19,8 +20,10 @@ class Message(models.Model):
             "target_type": self.target_type,
             "target_id": self.target_id,
             "msg_type": self.msg_type,
-            "content": self.content,
+            "content": "" if self.recalled else self.content,
+            "recalled": self.recalled,
             "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S"),
+            "timestamp": int(self.created_at.timestamp() * 1000),
         }
 
 

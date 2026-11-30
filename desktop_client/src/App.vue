@@ -173,39 +173,44 @@
           </div>
         </div>
 
-        <div ref="msgListRef" class="chat-messages">
-          <div
-            v-for="m in activeMessages"
-            :key="m.id"
-            class="msg-row"
-            :class="{ mine: m.sender_id === currentUser.id }"
-          >
+        <div ref="msgListRef" class="chat-messages" @click="closeMsgMenu">
+          <template v-for="m in activeMessages" :key="m.id">
+            <div v-if="m.recalled" class="msg-recalled">
+              {{ m.sender_id === currentUser.id ? '你撤回了一条消息' : `"${m.sender_nickname}" 撤回了一条消息` }}
+            </div>
             <div
-              class="avatar-box clickable-avatar"
-              style="width:34px;height:34px;font-size:13px"
-              title="点击查看资料"
-              @click="openProfile(m.sender_id)"
+              v-else
+              class="msg-row"
+              :class="{ mine: m.sender_id === currentUser.id }"
+              @contextmenu.prevent="openMsgMenu($event, m)"
             >
-              {{ (m.sender_nickname || '?').slice(0, 1).toUpperCase() }}
-            </div>
-            <div>
-              <div v-if="activeConv.target_type === 'group' && m.sender_id !== currentUser.id" class="msg-sender">
-                {{ m.sender_nickname }}
+              <div
+                class="avatar-box clickable-avatar"
+                style="width:34px;height:34px;font-size:13px"
+                title="点击查看资料"
+                @click="openProfile(m.sender_id)"
+              >
+                {{ (m.sender_nickname || '?').slice(0, 1).toUpperCase() }}
               </div>
-              <div class="msg-bubble">
-                <img v-if="m.msg_type === 'image'" :src="chatClient.resolveUrl(m.content)" class="msg-img" />
-                <a
-                  v-else-if="m.msg_type === 'file'"
-                  :href="chatClient.resolveUrl(m.content)"
-                  target="_blank"
-                  style="color:#576b95"
-                >
-                  下载文件
-                </a>
-                <span v-else>{{ m.content }}</span>
+              <div>
+                <div v-if="activeConv.target_type === 'group' && m.sender_id !== currentUser.id" class="msg-sender">
+                  {{ m.sender_nickname }}
+                </div>
+                <div class="msg-bubble">
+                  <img v-if="m.msg_type === 'image'" :src="chatClient.resolveUrl(m.content)" class="msg-img" />
+                  <a
+                    v-else-if="m.msg_type === 'file'"
+                    :href="chatClient.resolveUrl(m.content)"
+                    target="_blank"
+                    style="color:#576b95"
+                  >
+                    下载文件
+                  </a>
+                  <span v-else>{{ m.content }}</span>
+                </div>
               </div>
             </div>
-          </div>
+          </template>
         </div>
 
         <div class="chat-composer">
@@ -343,6 +348,16 @@
       </div>
     </div>
 
+    <!-- 右键消息菜单（复制 / 2分钟内撤回） -->
+    <div
+      v-if="msgMenu.visible"
+      class="context-menu"
+      :style="{ left: `${msgMenu.x}px`, top: `${msgMenu.y}px` }"
+    >
+      <div v-if="msgMenu.msg?.msg_type === 'text'" class="context-item" @click="copyMenuMsg">复制</div>
+      <div v-if="msgMenu.canRecall" class="context-item danger" @click="recallMenuMsg">撤回</div>
+    </div>
+
     <CallModal ref="callModalRef" :current-user="currentUser" />
   </div>
 </template>
@@ -390,6 +405,7 @@ const callModalRef = ref(null)
 const profileUser = ref(null)
 const remarkDraft = ref('')
 const momentsFilterUser = ref(null)
+const msgMenu = reactive({ visible: false, x: 0, y: 0, msg: null, canRecall: false })
 
 const filteredConversations = computed(() => {
   const kw = filterText.value.trim().toLowerCase()
@@ -687,6 +703,58 @@ const offChat = chatClient.on('chat', async ({ payload }) => {
   }
   await refreshAll()
 })
+function openMsgMenu(evt, msg) {
+  const isMine = msg.sender_id === currentUser.value?.id
+  const sentAt = msg.timestamp || new Date(msg.created_at.replace(' ', 'T')).getTime()
+  const withinTwoMin = Date.now() - sentAt <= 2 * 60 * 1000
+  const canRecall = isMine && !msg.recalled && withinTwoMin
+  if (!canRecall && msg.msg_type !== 'text') return
+  msgMenu.visible = true
+  msgMenu.x = Math.min(evt.clientX, window.innerWidth - 130)
+  msgMenu.y = Math.min(evt.clientY, window.innerHeight - 90)
+  msgMenu.msg = msg
+  msgMenu.canRecall = canRecall
+}
+
+function closeMsgMenu() {
+  msgMenu.visible = false
+}
+
+async function copyMenuMsg() {
+  if (msgMenu.msg?.content) {
+    try {
+      await navigator.clipboard.writeText(msgMenu.msg.content)
+    } catch {}
+  }
+  closeMsgMenu()
+}
+
+async function recallMenuMsg() {
+  const target = msgMenu.msg
+  closeMsgMenu()
+  if (!target) return
+  try {
+    await chatClient.recallMessage(target.id)
+    target.recalled = true
+    target.content = ''
+    await refreshAll()
+  } catch (err) {
+    alert(err.message)
+  }
+}
+
+const offRecall = chatClient.on('recall', async ({ payload }) => {
+  const mid = payload?.message_id
+  if (mid) {
+    const found = activeMessages.value.find((m) => m.id === mid)
+    if (found) {
+      found.recalled = true
+      found.content = ''
+    }
+  }
+  await refreshAll()
+})
+
 const offFriend = chatClient.on('friend_notify', async ({ payload }) => {
   if (payload?.event === 'new_request') {
     triggerDesktopNotify('新的好友申请', `${payload.user?.nickname || '有人'} 请求添加你为好友`)
@@ -703,6 +771,7 @@ const onWindowFocus = async () => {
   }
 }
 window.addEventListener('focus', onWindowFocus)
+window.addEventListener('click', closeMsgMenu)
 const offLan = window.electronAPI
   ? window.electronAPI.onLanPeerFound((peer) => {
       if (!lanPeers.value.some((p) => p.user_id === peer.user_id)) {
@@ -715,8 +784,10 @@ onBeforeUnmount(() => {
   offStatus()
   offAck()
   offChat()
+  offRecall()
   offFriend()
   offLan()
   window.removeEventListener('focus', onWindowFocus)
+  window.removeEventListener('click', closeMsgMenu)
 })
 </script>

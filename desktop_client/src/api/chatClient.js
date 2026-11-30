@@ -179,6 +179,9 @@ export class ChatClient {
   markRead(targetType, targetId) {
     return this.request('/api/messages/read', { method: 'POST', body: { target_type: targetType, target_id: targetId } })
   }
+  recallMessage(msgId) {
+    return this.request(`/api/messages/${msgId}/recall`, { method: 'POST' })
+  }
   async uploadFile(file) {
     const form = new FormData()
     form.append('file', file)

@@ -1,5 +1,8 @@
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
 from django.conf import settings
 from django.db.models import Max, Q
 from django.http import JsonResponse
@@ -86,7 +89,7 @@ def list_conversations_view(request):
             "target_id": fid,
             "name": f.remark or f.friend.nickname,
             "avatar": f.friend.avatar or "",
-            "last_message": last_msg.content if last_msg else "",
+            "last_message": ("[已撤回一条消息]" if last_msg.recalled else last_msg.content) if last_msg else "",
             "last_time": last_msg.created_at.strftime("%Y-%m-%d %H:%M:%S") if last_msg else "",
             "unread_count": unread,
         })
@@ -104,7 +107,7 @@ def list_conversations_view(request):
             "target_id": gid,
             "name": gm.group.name,
             "avatar": "",
-            "last_message": last_msg.content if last_msg else "",
+            "last_message": ("[已撤回一条消息]" if last_msg.recalled else last_msg.content) if last_msg else "",
             "last_time": last_msg.created_at.strftime("%Y-%m-%d %H:%M:%S") if last_msg else "",
             "unread_count": unread,
         })
@@ -126,3 +129,48 @@ def upload_file_view(request):
         for chunk in up.chunks():
             fp.write(chunk)
     return JsonResponse({"url": f"/uploads/{safe_name}", "filename": up.name})
+
+
+@csrf_exempt
+@jwt_required
+def recall_message_view(request, msg_id: int):
+    if request.method != "POST":
+        return JsonResponse({"detail": "Method not allowed"}, status=405)
+    me = request.account
+    msg = Message.objects.filter(id=msg_id).first()
+    if not msg:
+        return JsonResponse({"detail": "Message not found"}, status=404)
+    if msg.sender_id != me.id:
+        return JsonResponse({"detail": "只能撤回自己发送的消息"}, status=403)
+    if msg.recalled:
+        return JsonResponse({"ok": True, "message_id": msg.id})
+    if datetime.now() - msg.created_at > timedelta(seconds=120):
+        return JsonResponse({"detail": "发送超过2分钟的消息无法撤回"}, status=400)
+
+    msg.recalled = True
+    msg.content = ""
+    msg.save(update_fields=["recalled", "content"])
+
+    if msg.target_type == "group":
+        recipient_ids = list(GroupMember.objects.filter(group_id=msg.target_id).values_list("user_id", flat=True))
+    else:
+        recipient_ids = [me.id, msg.target_id]
+
+    channel_layer = get_channel_layer()
+    if channel_layer:
+        frame = {
+            "type": "recall",
+            "payload": {
+                "message_id": msg.id,
+                "target_type": msg.target_type,
+                "target_id": msg.target_id,
+                "sender_id": me.id,
+                "sender_nickname": me.nickname,
+            },
+        }
+        for uid in set(recipient_ids):
+            async_to_sync(channel_layer.group_send)(
+                f"user_{uid}",
+                {"type": "push.frame", "frame": frame},
+            )
+    return JsonResponse({"ok": True, "message_id": msg.id})
