@@ -258,12 +258,19 @@
               📎 文件
               <input type="file" style="display:none" @change="sendFile" />
             </label>
-            <span style="font-size:11px;color:#999">Enter 发送，Shift+Enter 换行</span>
+            <span style="font-size:11px;color:#999">Enter 发送，支持 Ctrl+V 粘贴图片</span>
+          </div>
+          <div v-if="pastedImages.length" class="pasted-strip">
+            <div v-for="(item, idx) in pastedImages" :key="item.previewUrl" class="pasted-item">
+              <img :src="item.previewUrl" class="pasted-thumb" />
+              <button class="pasted-remove" title="移除" @click="removePastedImage(idx)">×</button>
+            </div>
           </div>
           <textarea
             v-model="draftMsg"
             rows="3"
-            placeholder="输入消息..."
+            placeholder="输入消息，或直接 Ctrl+V 粘贴截图/图片..."
+            @paste="onPasteComposer"
             @keydown.enter.exact.prevent="sendText"
           ></textarea>
           <div class="composer-send">
@@ -443,7 +450,9 @@ const groups = ref([])
 const activeConv = ref(null)
 const activeMessages = ref([])
 const draftMsg = ref('')
+const pastedImages = ref([])
 const msgListRef = ref(null)
+const seenMsgIds = new Set()
 
 const showAddFriend = ref(false)
 const searchKeyword = ref('')
@@ -614,11 +623,49 @@ function scrollToBottom() {
   })
 }
 
-function sendText() {
+async function sendText() {
+  if (!activeConv.value) return
+  if (pastedImages.value.length) {
+    const items = [...pastedImages.value]
+    pastedImages.value = []
+    for (const item of items) {
+      try {
+        const up = await chatClient.uploadFile(item.file)
+        chatClient.sendChat(activeConv.value.target_type, activeConv.value.target_id, up.url, 'image')
+      } finally {
+        URL.revokeObjectURL(item.previewUrl)
+      }
+    }
+  }
   const text = draftMsg.value.trim()
-  if (!text || !activeConv.value) return
-  chatClient.sendChat(activeConv.value.target_type, activeConv.value.target_id, text, 'text')
-  draftMsg.value = ''
+  if (text) {
+    chatClient.sendChat(activeConv.value.target_type, activeConv.value.target_id, text, 'text')
+    draftMsg.value = ''
+  }
+}
+
+function onPasteComposer(evt) {
+  const items = evt.clipboardData?.items || []
+  let foundImage = false
+  for (const item of items) {
+    if (item.type && item.type.startsWith('image/')) {
+      const file = item.getAsFile()
+      if (file) {
+        foundImage = true
+        const ext = (file.type.split('/')[1] || 'png').replace(/[^a-z0-9]/gi, '')
+        const namedFile = file.name ? file : new File([file], `paste_${Date.now()}.${ext}`, { type: file.type })
+        pastedImages.value.push({ file: namedFile, previewUrl: URL.createObjectURL(namedFile) })
+      }
+    }
+  }
+  if (foundImage) {
+    evt.preventDefault()
+  }
+}
+
+function removePastedImage(idx) {
+  const [removed] = pastedImages.value.splice(idx, 1)
+  if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl)
 }
 
 async function sendImage(evt) {
@@ -772,6 +819,13 @@ function chatWithProfileUser() {
   selectConversation('private', u.id, u.display_name || u.nickname)
 }
 
+function appendMessageUnique(msg) {
+  if (!msg || !msg.id) return false
+  if (activeMessages.value.some((m) => m.id === msg.id)) return false
+  activeMessages.value.push(msg)
+  return true
+}
+
 const offStatus = chatClient.on('ws_status', (s) => (wsStatus.value = s))
 const offAck = chatClient.on('ack', async ({ payload }) => {
   const msg = payload?.message
@@ -780,8 +834,7 @@ const offAck = chatClient.on('ack', async ({ payload }) => {
       msg.target_type === 'group'
         ? msg.target_id === activeConv.value.target_id
         : msg.target_id === activeConv.value.target_id || msg.sender_id === activeConv.value.target_id
-    if (match) {
-      activeMessages.value.push(msg)
+    if (match && appendMessageUnique(msg)) {
       scrollToBottom()
     }
   }
@@ -789,22 +842,27 @@ const offAck = chatClient.on('ack', async ({ payload }) => {
 })
 const offChat = chatClient.on('chat', async ({ payload }) => {
   const msg = payload?.message
+  if (!msg || !msg.id) return
+  const isDuplicate = seenMsgIds.has(msg.id)
+  seenMsgIds.add(msg.id)
+
   let isViewingNow = false
-  if (msg && activeConv.value && msg.target_type === activeConv.value.target_type) {
+  if (activeConv.value && msg.target_type === activeConv.value.target_type) {
     const match =
       msg.target_type === 'group'
         ? msg.target_id === activeConv.value.target_id
         : msg.sender_id === activeConv.value.target_id
     if (match) {
-      activeMessages.value.push(msg)
-      scrollToBottom()
+      if (appendMessageUnique(msg)) {
+        scrollToBottom()
+      }
       if (document.hasFocus() && activeTab.value === 'chat') {
         isViewingNow = true
         await chatClient.markRead(activeConv.value.target_type, activeConv.value.target_id)
       }
     }
   }
-  if (msg && (!document.hasFocus() || !isViewingNow)) {
+  if (!isDuplicate && (!document.hasFocus() || !isViewingNow)) {
     const preview = msg.msg_type === 'image' ? '[图片]' : msg.msg_type === 'file' ? '[文件]' : msg.content
     triggerDesktopNotify(msg.sender_nickname || 'AjouWeChat 新消息', preview)
   }

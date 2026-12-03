@@ -489,3 +489,35 @@ body, html, #app {
 .file-name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
 .file-size { font-size: 11px; color: #888; margin-top: 2px; }
 .call-bubble { font-size: 13px; color: #333; }
+
+/* 粘贴图片预览条 */
+.pasted-strip {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 0 2px;
+}
+.pasted-item {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid #ddd;
+  background: #fff;
+}
+.pasted-thumb { width: 100%; height: 100%; object-fit: cover; }
+.pasted-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}

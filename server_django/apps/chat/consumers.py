@@ -68,7 +68,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
 
         msg_obj, recipient_ids = result
         await self.send_json({"type": "ack", "seq": seq, "payload": {"message": msg_obj}})
-        for uid in recipient_ids:
+        for uid in set(recipient_ids):
             if uid == self.user["id"]:
                 continue
             await self.channel_layer.group_send(

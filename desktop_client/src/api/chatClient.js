@@ -86,6 +86,15 @@ export class ChatClient {
     if (!this.token) return
     clearInterval(this.heartbeatTimer)
     clearTimeout(this.reconnectTimer)
+    if (this.ws) {
+      this.ws.onopen = null
+      this.ws.onmessage = null
+      this.ws.onclose = null
+      try {
+        this.ws.close()
+      } catch {}
+      this.ws = null
+    }
     const wsBase = this.baseUrl.replace(/^http/, 'ws')
     const ws = new WebSocket(`${wsBase}/ws?token=${encodeURIComponent(this.token)}`)
     this.ws = ws
