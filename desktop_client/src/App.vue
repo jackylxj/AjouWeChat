@@ -55,7 +55,7 @@
           :class="{ online: wsStatus === 'connected' }"
           :title="wsStatus === 'connected' ? 'WebSocket 已连接 (心跳保活)' : '连接断开，重连中'"
         ></div>
-        <button v-if="hasElectron" class="nav-btn" title="多开窗口演示双人聊天" @click="openNewWindow">多开</button>
+        <button class="nav-btn" title="关于 AjouWeChat" @click="showAbout = true">关于</button>
         <button class="nav-btn" title="退出登录" @click="logout">退出</button>
       </div>
     </aside>
@@ -404,6 +404,32 @@
       <div v-if="msgMenu.canRecall" class="context-item danger" @click="recallMenuMsg">撤回</div>
     </div>
 
+    <!-- 关于弹窗（小组组员信息） -->
+    <div v-if="showAbout" class="modal-mask" @click.self="showAbout = false">
+      <div class="profile-card" style="width:380px">
+        <div class="profile-top">
+          <div class="profile-avatar">A</div>
+          <div class="profile-info">
+            <div class="profile-name">AjouWeChat</div>
+            <div class="profile-sub">网络编程课程期末项目</div>
+            <div class="profile-sub">Electron + Vue 3 · Django + Channels + MySQL</div>
+          </div>
+        </div>
+        <div style="background:#f7f7f7;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:8px">
+          <div style="font-size:13px;font-weight:600;color:#333">小组成员</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:13px;color:#222">
+            <div>• LI XIUJIE</div>
+            <div>• JIN YUXUAN</div>
+            <div>• XIN YICHEN</div>
+            <div>• LIU HANCHANG</div>
+          </div>
+        </div>
+        <div class="profile-actions">
+          <button class="btn-green" @click="showAbout = false">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <CallModal
       ref="callModalRef"
       :current-user="currentUser"
@@ -462,6 +488,7 @@ const lanPeers = ref([])
 const showCreateGroup = ref(false)
 const newGroupName = ref('')
 const selectedGroupMemberIds = ref([])
+const showAbout = ref(false)
 
 const callModalRef = ref(null)
 const profileUser = ref(null)

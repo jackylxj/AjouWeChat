@@ -93,14 +93,27 @@ def accept_friend_request_view(request, request_id: int):
     if not fr:
         return JsonResponse({"detail": "Friend request not found"}, status=404)
     if fr.status == "pending":
+        from apps.chat.models import Message
+
         fr.status = "accepted"
         fr.save(update_fields=["status"])
         Friendship.objects.get_or_create(user=me, friend=fr.from_user)
         Friendship.objects.get_or_create(user=fr.from_user, friend=me)
+        greeting = Message.objects.create(
+            sender=me,
+            target_type="private",
+            target_id=fr.from_user_id,
+            msg_type="text",
+            content="我已通过了你的好友认证",
+        )
+        greeting = Message.objects.select_related("sender").get(id=greeting.id)
+        msg_dict = greeting.to_dict()
         _notify_user(
             fr.from_user_id,
             {"type": "friend_notify", "payload": {"event": "accepted", "user": me.to_dict()}},
         )
+        _notify_user(fr.from_user_id, {"type": "chat", "payload": {"message": msg_dict}})
+        _notify_user(me.id, {"type": "chat", "payload": {"message": msg_dict}})
     return JsonResponse({"ok": True})
 
 

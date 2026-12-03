@@ -86,8 +86,9 @@ class WeChatDjangoFullFlowTests(TransactionTestCase):
         convs = c.get("/api/conversations", **h3).json()["conversations"]
         self.assertEqual(convs[0]["unread_count"], 1)
         hist = c.get(f"/api/messages?target_type=private&target_id={r2['user']['id']}", **h1).json()["messages"]
-        self.assertEqual(len(hist), 1)
-        self.assertEqual(hist[0]["content"], "Hello Bob")
+        self.assertEqual(len(hist), 2)
+        self.assertEqual(hist[0]["content"], "我已通过了你的好友认证")
+        self.assertEqual(hist[1]["content"], "Hello Bob")
 
         # 6. Moments
         m = c.post("/api/moments", json.dumps({"content": "Django multi-app works!"}), content_type="application/json", **h1).json()["moment"]
