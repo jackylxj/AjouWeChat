@@ -3,7 +3,6 @@
   <div v-if="!currentUser" class="auth-wrap">
     <div class="auth-card">
       <h2>AjouWeChate</h2>
-      <div class="auth-sub">网络编程期末项目 · Electron + Vue + Python 并发服务端</div>
       <input v-model="serverUrl" placeholder="服务端地址 (如 http://127.0.0.1:8000)" />
       <input v-model="authForm.username" placeholder="账号 (唯一用户名)" />
       <input v-model="authForm.password" type="password" placeholder="密码" @keyup.enter="submitAuth" />
