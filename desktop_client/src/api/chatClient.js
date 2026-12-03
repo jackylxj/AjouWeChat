@@ -70,6 +70,20 @@ export class ChatClient {
     return { user, token }
   }
 
+  applyAuth(user, token) {
+    this.token = token
+    this.user = user
+    this.connectWs()
+  }
+
+  createQrLogin(rememberMe = false) {
+    return this.request('/api/auth/qr/create', { method: 'POST', body: { remember_me: rememberMe } })
+  }
+
+  getQrStatus(qrId) {
+    return this.request(`/api/auth/qr/status/${encodeURIComponent(qrId)}`)
+  }
+
   logout() {
     this.token = ''
     this.user = null

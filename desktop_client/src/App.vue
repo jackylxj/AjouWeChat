@@ -3,19 +3,56 @@
   <div v-if="!currentUser" class="auth-wrap">
     <div class="auth-card">
       <h2>AjouWeChate</h2>
-      <input v-model="serverUrl" placeholder="服务端地址 (如 http://127.0.0.1:8000)" />
-      <input v-model="authForm.username" placeholder="账号 (唯一用户名)" />
-      <input v-model="authForm.password" type="password" placeholder="密码" @keyup.enter="submitAuth" />
-      <input v-if="isRegister" v-model="authForm.nickname" placeholder="昵称 (选填)" />
-      <label class="row" style="font-size:13px;color:#555;cursor:pointer;user-select:none">
-        <input v-model="rememberMe" type="checkbox" style="flex:0;width:15px;height:15px" />
-        <span>记住我（30天内免登录）</span>
-      </label>
-      <div v-if="authError" class="auth-err">{{ authError }}</div>
-      <button class="btn-green" @click="submitAuth">{{ isRegister ? '注册并登录' : '登录' }}</button>
-      <button class="btn-link" @click="isRegister = !isRegister">
-        {{ isRegister ? '已有账号？去登录' : '没有账号？注册新账号' }}
-      </button>
+      <div class="auth-tabs">
+        <button class="auth-tab" :class="{ active: loginMode === 'password' }" @click="switchLoginMode('password')">
+          密码登录
+        </button>
+        <button class="auth-tab" :class="{ active: loginMode === 'qr' }" @click="switchLoginMode('qr')">
+          扫码登录
+        </button>
+      </div>
+      <input
+        v-model="serverUrl"
+        placeholder="服务端地址 (如 http://172.20.10.6:8000 或公网地址)"
+        @change="loginMode === 'qr' ? startQrLogin() : null"
+      />
+
+      <template v-if="loginMode === 'password'">
+        <input v-model="authForm.username" placeholder="账号 (唯一用户名)" />
+        <input v-model="authForm.password" type="password" placeholder="密码" @keyup.enter="submitAuth" />
+        <input v-if="isRegister" v-model="authForm.nickname" placeholder="昵称 (选填)" />
+        <label class="row" style="font-size:13px;color:#555;cursor:pointer;user-select:none">
+          <input v-model="rememberMe" type="checkbox" style="flex:0;width:15px;height:15px" />
+          <span>记住我（30天内免登录）</span>
+        </label>
+        <div v-if="authError" class="auth-err">{{ authError }}</div>
+        <button class="btn-green" @click="submitAuth">{{ isRegister ? '注册并登录' : '登录' }}</button>
+        <button class="btn-link" @click="isRegister = !isRegister">
+          {{ isRegister ? '已有账号？去登录' : '没有账号？注册新账号' }}
+        </button>
+      </template>
+
+      <div v-else class="qr-box">
+        <div v-if="isLocalhostUrl" class="qr-warn">
+          提示：手机扫码需将上方服务端地址改为局域网 IP 或公网隧道地址，修改后点刷新。
+        </div>
+        <div class="qr-img-wrap">
+          <img v-if="qrState.dataUrl" :src="qrState.dataUrl" class="qr-img" />
+          <div v-else class="qr-loading">正在生成二维码...</div>
+          <div v-if="qrState.status === 'expired' || qrState.status === 'cancelled'" class="qr-overlay">
+            <button class="btn-green" @click="startQrLogin">刷新二维码</button>
+          </div>
+        </div>
+        <div class="qr-status" :class="{ scanned: qrState.status === 'scanned' }">
+          {{ qrStatusText }}
+        </div>
+        <label class="row" style="justify-content:center;font-size:13px;color:#555;cursor:pointer;user-select:none">
+          <input v-model="rememberMe" type="checkbox" style="flex:0;width:15px;height:15px" />
+          <span>记住我（30天内免登录）</span>
+        </label>
+        <button class="btn-link" @click="startQrLogin">刷新二维码</button>
+        <div v-if="authError" class="auth-err">{{ authError }}</div>
+      </div>
     </div>
   </div>
 
@@ -475,6 +512,7 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import QRCode from 'qrcode'
 import { chatClient } from './api/chatClient'
 import CallModal from './components/CallModal.vue'
 import GroupAvatar from './components/GroupAvatar.vue'
@@ -495,10 +533,21 @@ const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000
 
 const hasElectron = Boolean(window.electronAPI)
 const serverUrl = ref('http://127.0.0.1:8000')
+const loginMode = ref('password') // password | qr
 const isRegister = ref(false)
 const rememberMe = ref(false)
 const authError = ref('')
 const authForm = reactive({ username: '', password: '', nickname: '' })
+const qrState = reactive({ qrId: '', dataUrl: '', status: 'idle' })
+let qrPollTimer = null
+
+const isLocalhostUrl = computed(() => /127\.0\.0\.1|localhost/i.test(serverUrl.value))
+const qrStatusText = computed(() => {
+  if (qrState.status === 'scanned') return '✓ 已扫码，请在手机上点击「确认登录」'
+  if (qrState.status === 'expired') return '二维码已过期，请点击刷新'
+  if (qrState.status === 'cancelled') return '已在手机端取消登录'
+  return '请使用手机相机或微信扫描二维码'
+})
 
 const currentUser = ref(null)
 const wsStatus = ref('disconnected')
@@ -562,6 +611,67 @@ async function enterMainApp(user) {
     })
   }
   await refreshAll()
+}
+
+function stopQrPolling() {
+  if (qrPollTimer) {
+    clearInterval(qrPollTimer)
+    qrPollTimer = null
+  }
+}
+
+function switchLoginMode(mode) {
+  loginMode.value = mode
+  authError.value = ''
+  if (mode === 'qr') {
+    startQrLogin()
+  } else {
+    stopQrPolling()
+  }
+}
+
+async function startQrLogin() {
+  stopQrPolling()
+  authError.value = ''
+  qrState.qrId = ''
+  qrState.dataUrl = ''
+  qrState.status = 'pending'
+  chatClient.setServerUrl(serverUrl.value)
+  try {
+    const res = await chatClient.createQrLogin(rememberMe.value)
+    qrState.qrId = res.qr_id
+    const mobileUrl = `${chatClient.baseUrl}/api/auth/qr/mobile/${res.qr_id}`
+    qrState.dataUrl = await QRCode.toDataURL(mobileUrl, { width: 196, margin: 1 })
+    qrPollTimer = setInterval(async () => {
+      try {
+        const st = await chatClient.getQrStatus(qrState.qrId)
+        qrState.status = st.status
+        if (st.status === 'confirmed' && st.token && st.user) {
+          stopQrPolling()
+          chatClient.applyAuth(st.user, st.token)
+          if (rememberMe.value) {
+            localStorage.setItem(
+              SESSION_KEY,
+              JSON.stringify({
+                serverUrl: serverUrl.value,
+                token: st.token,
+                expiresAt: Date.now() + THIRTY_DAYS_MS
+              })
+            )
+          } else {
+            localStorage.removeItem(SESSION_KEY)
+          }
+          await enterMainApp(st.user)
+        } else if (st.status === 'expired' || st.status === 'cancelled') {
+          stopQrPolling()
+        }
+      } catch {
+        // transient network error; keep polling
+      }
+    }, 1200)
+  } catch (err) {
+    authError.value = `无法生成二维码：${err.message}`
+  }
 }
 
 async function submitAuth() {
@@ -1046,6 +1156,7 @@ const offLan = window.electronAPI
   : () => {}
 
 onBeforeUnmount(() => {
+  stopQrPolling()
   offStatus()
   offAck()
   offChat()

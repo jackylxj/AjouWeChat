@@ -12,6 +12,7 @@
     "build:installer": "vite build && electron-builder --win nsis"
   },
   "dependencies": {
+    "qrcode": "^1.5.4",
     "vue": "^3.4.21"
   },
   "devDependencies": {
