@@ -1,8 +1,31 @@
 const { app, BrowserWindow, ipcMain, session, Notification, nativeImage } = require('electron')
 const path = require('path')
 const dgram = require('dgram')
+const os = require('os')
 
 app.setAppUserModelId('edu.ajou.wechat')
+
+function detectRealLanIp() {
+  const ifaces = os.networkInterfaces()
+  const candidates = []
+  for (const [name, addrs] of Object.entries(ifaces)) {
+    const lower = name.toLowerCase()
+    if (/vmware|vmnet|virtual|vbox|hyper-v|docker|vethernet|tailscale|bluetooth|蓝牙|loopback/.test(lower)) {
+      continue
+    }
+    for (const info of addrs || []) {
+      if (info.family !== 'IPv4' || info.internal) continue
+      if (info.address.startsWith('169.254.') || info.address.startsWith('100.')) continue
+      let score = 10
+      if (/wlan|wi-fi|wifi|无线/.test(lower)) score = 100
+      else if (/ethernet|以太网|en0|eth0/.test(lower)) score = 80
+      if (info.address === '192.168.137.1') score = 20
+      candidates.push({ ip: info.address, score })
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score)
+  return candidates[0]?.ip || '127.0.0.1'
+}
 
 const UDP_PORT = 37020
 let udpSocket = null
@@ -126,6 +149,8 @@ app.whenReady().then(() => {
     createWindow('new=1')
     return { ok: true }
   })
+
+  ipcMain.handle('net:getLanIp', () => detectRealLanIp())
 
   ipcMain.handle('notify:message', (evt, { title, body }) => {
     const win = BrowserWindow.fromWebContents(evt.sender)

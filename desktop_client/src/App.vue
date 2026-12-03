@@ -711,12 +711,23 @@ function logout() {
 }
 
 onMounted(async () => {
+  if (window.electronAPI?.getLanIp) {
+    try {
+      const ip = await window.electronAPI.getLanIp()
+      if (ip && ip !== '127.0.0.1') {
+        serverUrl.value = `http://${ip}:8000`
+      }
+    } catch {}
+  }
+
   const params = new URLSearchParams(window.location.search)
   const raw = localStorage.getItem(SESSION_KEY)
   if (!raw) return
   try {
     const saved = JSON.parse(raw)
-    if (saved.serverUrl) serverUrl.value = saved.serverUrl
+    if (saved.serverUrl && !/127\.0\.0\.1|localhost/i.test(saved.serverUrl)) {
+      serverUrl.value = saved.serverUrl
+    }
     if (params.get('new') === '1') return
     if (!saved.token || !saved.expiresAt || Date.now() > saved.expiresAt) {
       localStorage.removeItem(SESSION_KEY)

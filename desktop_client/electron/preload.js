@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('udp:peer', listener)
   },
   openNewWindow: () => ipcRenderer.invoke('window:new'),
+  getLanIp: () => ipcRenderer.invoke('net:getLanIp'),
   notifyMessage: (payload) => ipcRenderer.invoke('notify:message', payload),
   setBadge: (payload) => ipcRenderer.invoke('notify:badge', payload)
 })
