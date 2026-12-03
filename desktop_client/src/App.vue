@@ -171,8 +171,8 @@
         <div class="chat-header">
           <h3>
             {{ activeConv.name }}
-            <span style="font-size:12px;color:#888;font-weight:400">
-              ({{ activeConv.target_type === 'group' ? '群聊' : '私聊' }})
+            <span v-if="activeConv.target_type === 'group'" style="font-size:12px;color:#888;font-weight:400">
+              (群聊)
             </span>
           </h3>
           <div class="chat-header-actions">
