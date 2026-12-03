@@ -24,13 +24,14 @@
   <div v-else class="wechat-shell">
     <!-- 左侧深色导航栏 -->
     <aside class="nav-rail">
-      <div
-        class="nav-avatar clickable-avatar"
-        :title="`${currentUser.nickname} (@${currentUser.username}, ID:${currentUser.id})`"
+      <UserAvatar
+        :avatar="currentUser.avatar"
+        :name="currentUser.nickname"
+        :size="38"
+        :clickable="true"
+        :title="`${currentUser.nickname} (@${currentUser.username}, ID:${currentUser.id}) · 点击查看资料或更换头像`"
         @click="openProfile(currentUser.id)"
-      >
-        {{ currentUser.nickname.slice(0, 1).toUpperCase() }}
-      </div>
+      />
       <button class="nav-btn" :class="{ active: activeTab === 'chat' }" title="聊天" @click="activeTab = 'chat'">
         聊天
       </button>
@@ -83,14 +84,14 @@
             :members="c.member_avatars"
             :fallback="c.name"
           />
-          <div
+          <UserAvatar
             v-else
-            class="avatar-box clickable-avatar"
+            :avatar="c.avatar"
+            :name="c.name"
+            :clickable="true"
             title="点击查看好友资料"
             @click.stop="openProfile(c.target_id)"
-          >
-            {{ c.name.slice(0, 1).toUpperCase() }}
-          </div>
+          />
           <div class="conv-meta">
             <div class="conv-name-row">
               <span class="conv-name">{{ c.name }}</span>
@@ -143,9 +144,13 @@
           class="conv-item"
           @click="selectConversation('private', f.id, f.display_name || f.nickname); activeTab = 'chat'"
         >
-          <div class="avatar-box clickable-avatar" title="点击查看好友资料" @click.stop="openProfile(f.id)">
-            {{ (f.display_name || f.nickname).slice(0, 1).toUpperCase() }}
-          </div>
+          <UserAvatar
+            :avatar="f.avatar"
+            :name="f.display_name || f.nickname"
+            :clickable="true"
+            title="点击查看好友资料"
+            @click.stop="openProfile(f.id)"
+          />
           <div class="conv-meta">
             <div class="conv-name">{{ f.display_name || f.nickname }}</div>
             <div class="conv-preview">
@@ -189,6 +194,14 @@
             <button class="btn-ghost" @click="startCall('video')">
               {{ activeConv.target_type === 'group' ? '群视频 (Mesh)' : '视频通话' }}
             </button>
+            <button
+              v-if="activeConv.target_type === 'group'"
+              class="btn-ghost"
+              title="群聊设置（拉人/踢人/改群名）"
+              @click="showGroupSettings = true"
+            >
+              ···
+            </button>
           </div>
         </div>
 
@@ -203,14 +216,14 @@
               :class="{ mine: m.sender_id === currentUser.id }"
               @contextmenu.prevent="openMsgMenu($event, m)"
             >
-              <div
-                class="avatar-box clickable-avatar"
-                style="width:34px;height:34px;font-size:13px"
+              <UserAvatar
+                :avatar="m.sender_avatar"
+                :name="m.sender_nickname || '?'"
+                :size="34"
+                :clickable="true"
                 title="点击查看资料"
                 @click="openProfile(m.sender_id)"
-              >
-                {{ (m.sender_nickname || '?').slice(0, 1).toUpperCase() }}
-              </div>
+              />
               <div>
                 <div v-if="activeConv.target_type === 'group' && m.sender_id !== currentUser.id" class="msg-sender">
                   {{ m.sender_nickname }}
@@ -319,15 +332,14 @@
       </div>
     </div>
 
-    <!-- 创建群聊弹窗 -->
+    <!-- 创建群聊弹窗（免填群名，默认按备注/昵称拼接） -->
     <div v-if="showCreateGroup" class="modal-mask" @click.self="showCreateGroup = false">
       <div class="dialog-box">
         <h4>发起群聊</h4>
-        <input v-model="newGroupName" placeholder="输入群名称 (如：网络编程期末小组)" />
-        <div style="font-size:12px;color:#666">选择要邀请的好友：</div>
+        <div style="font-size:12px;color:#666">选择要邀请的好友（群名默认由成员备注拼接，建群后可在群设置修改）：</div>
         <label v-for="f in friends" :key="f.id" class="row" style="font-size:13px">
           <input v-model="selectedGroupMemberIds" type="checkbox" :value="f.id" style="flex:0" />
-          <span>{{ f.nickname }} (@{{ f.username }})</span>
+          <span>{{ f.display_name || f.nickname }} (@{{ f.username }})</span>
         </label>
         <div class="row" style="justify-content:flex-end">
           <button class="btn-ghost" @click="showCreateGroup = false">取消</button>
@@ -340,7 +352,11 @@
     <div v-if="profileUser" class="modal-mask" @click.self="profileUser = null">
       <div class="profile-card">
         <div class="profile-top">
-          <div class="profile-avatar">{{ (profileUser.display_name || profileUser.nickname).slice(0, 1).toUpperCase() }}</div>
+          <UserAvatar
+            :avatar="profileUser.avatar"
+            :name="profileUser.display_name || profileUser.nickname"
+            :size="56"
+          />
           <div class="profile-info">
             <div class="profile-name">
               <span>{{ profileUser.display_name || profileUser.nickname }}</span>
@@ -352,6 +368,14 @@
             <div class="profile-sub">账号：@{{ profileUser.username }} · ID：{{ profileUser.id }}</div>
             <div class="profile-sub">注册日期：{{ profileUser.created_at }}</div>
           </div>
+        </div>
+
+        <div v-if="profileUser.is_self" class="row" style="justify-content:space-between">
+          <span style="font-size:13px;color:#555">个人头像</span>
+          <label class="btn-green" style="cursor:pointer">
+            更换头像
+            <input type="file" accept="image/*" style="display:none" @change="changeMyAvatar" />
+          </label>
         </div>
 
         <div v-if="profileUser.is_friend && !profileUser.is_self" class="row">
@@ -430,6 +454,17 @@
       </div>
     </div>
 
+    <GroupSettingsDrawer
+      :visible="showGroupSettings && activeConv?.target_type === 'group'"
+      :group-id="activeConv?.target_type === 'group' ? activeConv.target_id : null"
+      :current-user="currentUser"
+      :friends="friends"
+      @close="showGroupSettings = false"
+      @updated="onGroupUpdated"
+      @left="onGroupLeft"
+      @open-profile="openProfile"
+    />
+
     <CallModal
       ref="callModalRef"
       :current-user="currentUser"
@@ -444,7 +479,9 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'v
 import { chatClient } from './api/chatClient'
 import CallModal from './components/CallModal.vue'
 import GroupAvatar from './components/GroupAvatar.vue'
+import GroupSettingsDrawer from './components/GroupSettingsDrawer.vue'
 import MomentsView from './components/MomentsView.vue'
+import UserAvatar from './components/UserAvatar.vue'
 
 const EMOJIS = [
   '😀', '😂', '🤣', '😊', '😍', '🥰', '😎', '🤔',
@@ -486,9 +523,9 @@ const searchResults = ref([])
 const lanPeers = ref([])
 
 const showCreateGroup = ref(false)
-const newGroupName = ref('')
 const selectedGroupMemberIds = ref([])
 const showAbout = ref(false)
+const showGroupSettings = ref(false)
 
 const callModalRef = ref(null)
 const profileUser = ref(null)
@@ -772,14 +809,50 @@ async function rejectReq(id) {
 }
 
 async function createGroup() {
-  if (!newGroupName.value.trim()) return
-  const res = await chatClient.createGroup(newGroupName.value.trim(), selectedGroupMemberIds.value)
-  newGroupName.value = ''
+  if (!selectedGroupMemberIds.value.length) {
+    alert('请至少选择一位好友发起群聊')
+    return
+  }
+  const res = await chatClient.createGroup('', selectedGroupMemberIds.value)
   selectedGroupMemberIds.value = []
   showCreateGroup.value = false
   await refreshAll()
   selectConversation('group', res.group.id, res.group.name)
   activeTab.value = 'chat'
+}
+
+async function changeMyAvatar(evt) {
+  const file = evt.target.files?.[0]
+  if (!file) return
+  try {
+    const up = await chatClient.uploadFile(file)
+    const res = await chatClient.updateMyAvatar(up.url)
+    currentUser.value = res.user
+    if (profileUser.value && profileUser.value.is_self) {
+      profileUser.value.avatar = res.user.avatar
+    }
+    await refreshAll()
+  } catch (err) {
+    alert(err.message)
+  } finally {
+    evt.target.value = ''
+  }
+}
+
+async function onGroupUpdated({ groupId, name }) {
+  if (activeConv.value && activeConv.value.target_type === 'group' && activeConv.value.target_id === groupId && name) {
+    activeConv.value.name = name
+  }
+  await refreshAll()
+}
+
+async function onGroupLeft(groupId) {
+  if (activeConv.value && activeConv.value.target_type === 'group' && activeConv.value.target_id === groupId) {
+    activeConv.value = null
+    activeMessages.value = []
+  }
+  showGroupSettings.value = false
+  await refreshAll()
 }
 
 function startCall(mediaType) {

@@ -5,6 +5,7 @@ from apps.accounts.models import Account
 
 class ChatGroup(models.Model):
     name = models.CharField(max_length=120)
+    announcement = models.TextField(blank=True, default="")
     owner = models.ForeignKey(Account, on_delete=models.CASCADE, related_name="owned_groups")
     max_members = models.IntegerField(default=settings.MAX_GROUP_MEMBERS)
     created_at = models.DateTimeField(auto_now_add=True)

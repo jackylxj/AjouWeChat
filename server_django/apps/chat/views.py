@@ -114,18 +114,17 @@ def list_conversations_view(request):
         unread = Message.objects.filter(
             target_type="group", target_id=gid, id__gt=last_read
         ).exclude(sender_id=me.id).count()
-        member_names = list(
-            GroupMember.objects.select_related("user")
-            .filter(group_id=gid)
-            .order_by("joined_at")
-            .values_list("user__nickname", flat=True)[:9]
-        )
+        member_rows = GroupMember.objects.select_related("user").filter(group_id=gid).order_by("joined_at")[:9]
+        member_avatars = [
+            {"id": r.user_id, "nickname": r.user.nickname, "avatar": r.user.avatar or ""}
+            for r in member_rows
+        ]
         conversations.append({
             "target_type": "group",
             "target_id": gid,
             "name": gm.group.name,
             "avatar": "",
-            "member_avatars": member_names,
+            "member_avatars": member_avatars,
             "last_message": _preview_message(last_msg),
             "last_time": last_msg.created_at.strftime("%Y-%m-%d %H:%M:%S") if last_msg else "",
             "unread_count": unread,

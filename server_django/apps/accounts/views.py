@@ -38,3 +38,16 @@ def login_view(request):
 @jwt_required
 def me_view(request):
     return JsonResponse(request.account.to_dict())
+
+
+@csrf_exempt
+@jwt_required
+def update_avatar_view(request):
+    if request.method != "POST":
+        return JsonResponse({"detail": "Method not allowed"}, status=405)
+    body = parse_json_body(request)
+    avatar = str(body.get("avatar", "")).strip()[:255]
+    acc = request.account
+    acc.avatar = avatar
+    acc.save(update_fields=["avatar"])
+    return JsonResponse({"user": acc.to_dict()})

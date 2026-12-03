@@ -176,6 +176,24 @@ export class ChatClient {
   createGroup(name, memberIds) {
     return this.request('/api/groups', { method: 'POST', body: { name, member_ids: memberIds } })
   }
+  getGroupDetail(groupId) {
+    return this.request(`/api/groups/${groupId}`)
+  }
+  updateGroup(groupId, payload) {
+    return this.request(`/api/groups/${groupId}/update`, { method: 'POST', body: payload })
+  }
+  inviteGroupMembers(groupId, userIds) {
+    return this.request(`/api/groups/${groupId}/invite`, { method: 'POST', body: { user_ids: userIds } })
+  }
+  kickGroupMember(groupId, userId) {
+    return this.request(`/api/groups/${groupId}/kick`, { method: 'POST', body: { user_id: userId } })
+  }
+  leaveGroup(groupId) {
+    return this.request(`/api/groups/${groupId}/leave`, { method: 'POST' })
+  }
+  updateMyAvatar(avatarUrl) {
+    return this.request('/api/auth/avatar', { method: 'POST', body: { avatar: avatarUrl } })
+  }
   getGroupMembers(groupId) {
     return this.request(`/api/groups/${groupId}/members`)
   }

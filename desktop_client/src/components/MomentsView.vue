@@ -26,9 +26,13 @@
       <div v-for="m in moments" :key="m.id" class="moment-card">
         <div class="moment-user" style="justify-content:space-between">
           <div class="row">
-            <div class="avatar-box clickable-avatar" title="查看资料" @click="$emit('open-profile', m.user.id)">
-              {{ m.user.nickname.slice(0, 1).toUpperCase() }}
-            </div>
+            <UserAvatar
+              :avatar="m.user.avatar"
+              :name="m.user.nickname"
+              :clickable="true"
+              title="查看资料"
+              @click="$emit('open-profile', m.user.id)"
+            />
             <div>
               <div class="moment-author">{{ m.user.nickname }}</div>
               <div class="moment-time">{{ m.created_at }}</div>
@@ -74,6 +78,7 @@
 <script setup>
 import { onMounted, reactive, ref, watch } from 'vue'
 import { chatClient } from '../api/chatClient'
+import UserAvatar from './UserAvatar.vue'
 
 const props = defineProps({
   filterUser: { type: Object, default: null },
